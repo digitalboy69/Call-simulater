@@ -18,7 +18,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
-/** Draws and handles the whole incoming-call lower area: red target, swipe ring, green target, Reminder, SMS. */
+/** Incoming-call lower area: red target, donut handle (real-call style), green target, Reminder, SMS. */
 class SwipeCall(
     c: Context,
     private val onAccept: () -> Unit,
@@ -44,7 +44,7 @@ class SwipeCall(
     private var passed = false
     private var spring: ValueAnimator? = null
     private val loop = ValueAnimator.ofFloat(0f, 1f).apply {
-        duration = 1800; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
+        duration = 2200; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
         addUpdateListener { t = it.animatedFraction; invalidate() }
     }
 
@@ -80,7 +80,7 @@ class SwipeCall(
         val idle = 1f - drag
         val wave = sin(t * 6.2831855f)
 
-        // Reminder / SMS fade away while dragging
+        // Reminder / SMS
         val sa = (idle * 255).toInt()
         ic(cv, icAlarm, width * 0.225f, gy - d(8), d(26), GRAY, sa)
         ic(cv, icSms, width * 0.80f, gy - d(8), d(26), GRAY, sa)
@@ -92,32 +92,28 @@ class SwipeCall(
         target(cv, icRed, x, ry, up, RED, 0f)
         target(cv, icGreen, x, gy, dn, GREEN, 0.07f * wave * idle)
 
-        // Flowing dots toward both targets
-        for (i in 0..2) {
-            val a = (0.18f + 0.65f * max(0f, 1f - abs(t - (i + 0.5f) / 3f) * 3f)) * idle
-            p.style = Paint.Style.FILL; p.color = Color.WHITE; p.alpha = (a * 255).toInt().coerceIn(0, 255)
-            val f = 0.35f + 0.17f * i
-            cv.drawCircle(x, hy - (hy - ry) * f, d(2.5f), p)
-            cv.drawCircle(x, hy + (gy - hy) * f, d(2.5f), p)
-        }
+        // Two grey dots, like the real screen
+        p.style = Paint.Style.FILL; p.color = 0xFFA8A89F.toInt(); p.alpha = (0.5f * idle * 255).toInt().coerceIn(0, 255)
+        cv.drawCircle(x, hy - d(54), d(2.8f), p)
+        cv.drawCircle(x, hy + d(54), d(2.8f), p)
 
-        // Handle: ripples + ring + core
+        // Handle
         val cy = hy + dy
+        val ha = (1f - 0.8f * drag)                       // handle fades while dragging up OR down
+
+        // Ripples: start hidden behind the donut, spread a short distance, fade out
         for (k in 0..1) {
             val ph = (t + k * 0.5f) % 1f
             p.style = Paint.Style.STROKE; p.strokeWidth = d(1.5f); p.color = Color.WHITE
-            p.alpha = (0.4f * (1f - ph) * idle * 255).toInt().coerceIn(0, 255)
-            cv.drawCircle(x, cy, d(32) * (1f + 0.9f * ph), p)
+            p.alpha = (0.2f * (1f - ph) * ha * 255).toInt().coerceIn(0, 255)
+            cv.drawCircle(x, cy, d(17) + d(20) * ph, p)
         }
-        val breath = 1f + 0.04f * wave
-        p.style = Paint.Style.FILL; p.color = 0x14FFFFFF
-        cv.drawCircle(x, cy, d(32) * breath, p)
-        p.style = Paint.Style.STROKE; p.strokeWidth = d(1); p.color = 0x33FFFFFF
-        cv.drawCircle(x, cy, d(32) * breath, p)
-        p.style = Paint.Style.FILL; p.color = 0xFF0D0D0F.toInt()
-        cv.drawCircle(x, cy, d(19), p)
-        p.style = Paint.Style.STROKE; p.strokeWidth = d(4); p.color = Color.WHITE
-        cv.drawCircle(x, cy, d(17), p)
+        // Thin halo ring
+        p.style = Paint.Style.STROKE; p.strokeWidth = d(1f); p.color = 0xFFF5EBDD.toInt(); p.alpha = (ha * 255).toInt()
+        cv.drawCircle(x, cy, d(21.6f), p)
+        // Donut (transparent hole)
+        p.strokeWidth = d(7); p.color = Color.WHITE; p.alpha = (ha * 255).toInt()
+        cv.drawCircle(x, cy, d(13.5f), p)
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
