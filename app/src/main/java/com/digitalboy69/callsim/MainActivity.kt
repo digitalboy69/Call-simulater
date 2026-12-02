@@ -69,7 +69,7 @@ class MainActivity : Activity() {
             setOnClickListener { start(name.text.toString().ifBlank { "Unknown" }, num.text.toString(), label.text.toString()) }
         }
         root.addView(go)
-        setContentView(scroll)
+        setContentView(scroll); CrashLog.show(this)
         refresh()
     }
 

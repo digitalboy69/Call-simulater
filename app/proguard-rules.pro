@@ -1,2 +1,3 @@
 -keep class com.digitalboy69.callsim.** { *; }
+-keepattributes *Annotation*,Signature,InnerClasses
 -dontwarn **

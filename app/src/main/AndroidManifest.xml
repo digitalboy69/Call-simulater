@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
+        android:name=".App"
         android:label="Call Simulator"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
@@ -20,7 +21,8 @@
         <activity
             android:name=".CallActivity"
             android:exported="false"
-            android:showOnLockScreen="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
             android:launchMode="singleTask"
             android:excludeFromRecents="true" />
 

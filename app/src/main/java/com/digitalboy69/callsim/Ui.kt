@@ -6,6 +6,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.view.Gravity
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -16,24 +17,28 @@ fun Context.txt(t: String, sp: Float, c: Int = Color.WHITE, bold: Boolean = fals
     if (bold) typeface = Typeface.DEFAULT_BOLD
 }
 
-fun Context.circle(icon: String, col: Int, size: Int, sp: Float = 28f, onClick: () -> Unit) = TextView(this).apply {
-    text = icon; textSize = sp; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
-    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(col) }
-    layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)).apply { setMargins(dp(10), dp(10), dp(10), dp(10)) }
-    setOnClickListener { onClick() }
+fun Context.icon(res: Int, size: Int, color: Int) = ImageView(this).apply {
+    setImageResource(res); setColorFilter(color)
+    layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
 }
 
-// Dark blurred incoming-call background (warm glow bottom-right)
+fun oval(color: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
+
+private fun Context.glow(cx: Float, cy: Float, color: Int, r: Int) = GradientDrawable().apply {
+    gradientType = GradientDrawable.RADIAL_GRADIENT
+    gradientRadius = dp(r).toFloat()
+    setGradientCenter(cx, cy)
+    colors = intArrayOf(color, color and 0x00FFFFFF)
+}
+
+// Incoming: near-black blurred background with warm glows
 fun Context.darkBg(): LayerDrawable {
-    val base = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF17171D.toInt(), 0xFF2B2A2C.toInt(), 0xFF0A0806.toInt()))
-    val glow = GradientDrawable().apply {
-        gradientType = GradientDrawable.RADIAL_GRADIENT
-        gradientRadius = dp(380).toFloat()
-        setGradientCenter(0.85f, 0.68f)
-        colors = intArrayOf(0x88685A28.toInt(), 0x00000000)
-    }
-    return LayerDrawable(arrayOf(base, glow))
+    val base = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF17171D.toInt(), 0xFF2E2D2F.toInt(), 0xFF0B0907.toInt()))
+    return LayerDrawable(arrayOf(base, glow(0.9f, 0.62f, 0x99665A28.toInt(), 340), glow(0.05f, 0.5f, 0x66472C2A.toInt(), 300)))
 }
 
-// Teal-to-navy background for outgoing / active call
-fun callBg() = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF4A8DAE.toInt(), 0xFF2E4A78.toInt(), 0xFF14132E.toInt()))
+// Outgoing / active: teal fading to deep navy
+fun Context.callBg(): LayerDrawable {
+    val base = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF4A8FAF.toInt(), 0xFF365B82.toInt(), 0xFF262F5E.toInt(), 0xFF121230.toInt()))
+    return LayerDrawable(arrayOf(base, glow(0.0f, 0.0f, 0x334FA3C4, 380)))
+}
