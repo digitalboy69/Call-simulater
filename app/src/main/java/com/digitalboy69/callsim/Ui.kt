@@ -4,20 +4,10 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.TextView
-
-val PAL = arrayOf(
-    intArrayOf(0xFF2B1055.toInt(), 0xFF7597DE.toInt()),
-    intArrayOf(0xFF0F2027.toInt(), 0xFF2C5364.toInt()),
-    intArrayOf(0xFF42275A.toInt(), 0xFF734B6D.toInt()),
-    intArrayOf(0xFF1D2B64.toInt(), 0xFFB06AB3.toInt()),
-    intArrayOf(0xFF134E5E.toInt(), 0xFF71B280.toInt()),
-    intArrayOf(0xFF3A1C71.toInt(), 0xFFD76D77.toInt())
-)
-
-fun bg(name: String) = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, PAL[Math.abs(name.hashCode()) % PAL.size])
 
 fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -29,8 +19,21 @@ fun Context.txt(t: String, sp: Float, c: Int = Color.WHITE, bold: Boolean = fals
 fun Context.circle(icon: String, col: Int, size: Int, sp: Float = 28f, onClick: () -> Unit) = TextView(this).apply {
     text = icon; textSize = sp; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
     background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(col) }
-    layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)).apply { setMargins(dp(22), dp(10), dp(22), dp(10)) }
+    layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)).apply { setMargins(dp(10), dp(10), dp(10), dp(10)) }
     setOnClickListener { onClick() }
 }
 
-fun initials(n: String) = n.trim().split(" ").filter { it.isNotEmpty() }.take(2).joinToString("") { it.substring(0, 1).uppercase() }.ifEmpty { "?" }
+// Dark blurred incoming-call background (warm glow bottom-right)
+fun Context.darkBg(): LayerDrawable {
+    val base = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF17171D.toInt(), 0xFF2B2A2C.toInt(), 0xFF0A0806.toInt()))
+    val glow = GradientDrawable().apply {
+        gradientType = GradientDrawable.RADIAL_GRADIENT
+        gradientRadius = dp(380).toFloat()
+        setGradientCenter(0.85f, 0.68f)
+        colors = intArrayOf(0x88685A28.toInt(), 0x00000000)
+    }
+    return LayerDrawable(arrayOf(base, glow))
+}
+
+// Teal-to-navy background for outgoing / active call
+fun callBg() = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF4A8DAE.toInt(), 0xFF2E4A78.toInt(), 0xFF14132E.toInt()))

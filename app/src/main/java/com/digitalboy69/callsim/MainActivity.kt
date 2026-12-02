@@ -15,52 +15,65 @@ import android.widget.*
 
 class MainActivity : Activity() {
     private var delay = 5
-    private val chips = mutableListOf<Pair<TextView, Int>>()
+    private var outgoing = false
+    private val delayChips = mutableListOf<Pair<TextView, Int>>()
+    private val modeChips = mutableListOf<Pair<TextView, Boolean>>()
+    private lateinit var go: TextView
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
 
-        val scroll = ScrollView(this)
+        val scroll = ScrollView(this).apply { isFillViewport = true }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF2B1055.toInt(), 0xFF0E0B1F.toInt()))
             setPadding(dp(24), dp(64), dp(24), dp(32))
         }
-        scroll.isFillViewport = true
         scroll.addView(root)
 
         root.addView(txt("Call Simulator", 32f, Color.WHITE, true).apply { gravity = Gravity.START })
-        root.addView(txt("Schedule a fake call. Lock your phone — it will ring.", 14f, 0xFFB9B3D9.toInt()).apply { gravity = Gravity.START; setPadding(0, dp(4), 0, dp(24)) })
+        root.addView(sub("Fake an incoming or outgoing call. Lock your phone, it will ring.", 4, 20))
 
-        val name = field("Caller name", "Mom", InputType.TYPE_CLASS_TEXT)
-        val num = field("Phone number", "+1 555 010 2211", InputType.TYPE_CLASS_PHONE)
-        root.addView(name); root.addView(num)
+        val modes = LinearLayout(this)
+        listOf("Incoming call" to false, "Outgoing call" to true).forEach { (l, v) ->
+            val c = chip(l, v == outgoing) { outgoing = v; refresh() }
+            modeChips.add(c to v); modes.addView(c)
+        }
+        root.addView(modes)
 
-        root.addView(txt("Quick contacts", 13f, 0xFFB9B3D9.toInt()).apply { gravity = Gravity.START; setPadding(0, dp(18), 0, dp(8)) })
+        val name = field("Caller name (emojis ok)", "Mine🌏🐒", InputType.TYPE_CLASS_TEXT)
+        val num = field("Phone number", "+91 63016 29393", InputType.TYPE_CLASS_PHONE)
+        val label = field("Label shown on incoming", "Kerala Mobile Telephony", InputType.TYPE_CLASS_TEXT)
+        root.addView(name); root.addView(num); root.addView(label)
+
+        root.addView(sub("Quick contacts", 18, 8))
         val presets = LinearLayout(this)
-        listOf("Mom" to "+1 555 010 2211", "Boss" to "+1 555 010 9087", "Unknown" to "+1 800 555 0199").forEach { (n, p) ->
-            presets.addView(chip(n, false) { name.setText(n); num.setText(p) })
+        listOf(Triple("Amma 💖", "+91 63016 29393", "Mobile"), Triple("Boss", "+1 555 010 9087", "Work"), Triple("Unknown", "+1 800 555 0199", "Spam Risk")).forEach { (n, p, l) ->
+            presets.addView(chip(n.substringBefore(" "), false) { name.setText(n); num.setText(p); label.setText(l) })
         }
         root.addView(presets)
 
-        root.addView(txt("Ring in", 13f, 0xFFB9B3D9.toInt()).apply { gravity = Gravity.START; setPadding(0, dp(18), 0, dp(8)) })
+        root.addView(sub("Ring in (incoming only)", 18, 8))
         val delays = LinearLayout(this)
         listOf("Now" to 0, "5s" to 5, "15s" to 15, "30s" to 30, "1m" to 60, "5m" to 300).forEach { (l, v) ->
             val c = chip(l, v == delay) { delay = v; refresh() }
-            chips.add(c to v); delays.addView(c)
+            delayChips.add(c to v); delays.addView(c)
         }
         root.addView(HorizontalScrollView(this).apply { addView(delays) })
 
-        val go = txt("Schedule call", 18f, Color.WHITE, true).apply {
+        go = txt("Schedule call", 18f, Color.WHITE, true).apply {
             setPadding(0, dp(18), 0, dp(18))
             background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFF8B5CF6.toInt(), 0xFFEC4899.toInt())).apply { cornerRadius = dp(20).toFloat() }
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(32) }
-            setOnClickListener { schedule(name.text.toString().ifBlank { "Unknown" }, num.text.toString()) }
+            setOnClickListener { start(name.text.toString().ifBlank { "Unknown" }, num.text.toString(), label.text.toString()) }
         }
         root.addView(go)
         setContentView(scroll)
+        refresh()
     }
+
+    private fun sub(t: String, top: Int, bottom: Int) = txt(t, 13f, 0xFFB9B3D9.toInt()).apply { gravity = Gravity.START; setPadding(0, dp(top), 0, dp(bottom)) }
 
     private fun field(hint: String, value: String, type: Int) = EditText(this).apply {
         setText(value); setHint(hint); inputType = type; setTextColor(Color.WHITE); setHintTextColor(0xFF7B7699.toInt()); textSize = 18f
@@ -79,15 +92,23 @@ class MainActivity : Activity() {
         v.background = GradientDrawable().apply { cornerRadius = dp(20).toFloat(); setColor(if (on) Color.WHITE else 0x26FFFFFF) }
     }
 
-    private fun refresh() { chips.forEach { (c, v) -> style(c, v == delay) } }
+    private fun refresh() {
+        delayChips.forEach { (c, v) -> style(c, v == delay) }
+        modeChips.forEach { (c, v) -> style(c, v == outgoing) }
+        go.text = if (outgoing) "Start outgoing call" else "Schedule call"
+    }
 
-    private fun schedule(name: String, num: String) {
+    private fun start(name: String, num: String, label: String) {
+        val extras = Intent().putExtra("name", name).putExtra("num", num).putExtra("label", label)
+        if (outgoing) {
+            startActivity(Intent(this, CallActivity::class.java).putExtras(extras).putExtra("mode", "out"))
+            return
+        }
         val at = System.currentTimeMillis() + maxOf(delay, 1) * 1000L
-        val fire = PendingIntent.getBroadcast(this, 0,
-            Intent(this, CallReceiver::class.java).putExtra("name", name).putExtra("num", num),
+        val fire = PendingIntent.getBroadcast(this, 0, Intent(this, CallReceiver::class.java).putExtras(extras),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val show = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         getSystemService(AlarmManager::class.java).setAlarmClock(AlarmManager.AlarmClockInfo(at, show), fire)
-        Toast.makeText(this, name + " will call in " + (if (delay == 0) "1s" else chips.first { it.second == delay }.first.text) + ". You can lock your phone now.", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Call scheduled. You can lock your phone now.", Toast.LENGTH_LONG).show()
     }
 }

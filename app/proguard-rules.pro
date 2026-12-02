@@ -1,0 +1,2 @@
+-keep class com.digitalboy69.callsim.** { *; }
+-dontwarn **

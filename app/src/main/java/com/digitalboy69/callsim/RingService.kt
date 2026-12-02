@@ -17,15 +17,13 @@ class RingService : Service() {
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
         if (i?.action == "STOP") { shutdown(); return START_NOT_STICKY }
         val name = i?.getStringExtra("name") ?: "Unknown"
-        val num = i?.getStringExtra("num") ?: ""
 
         val nm = getSystemService(NotificationManager::class.java)
         val ch = NotificationChannel("calls", "Incoming calls", NotificationManager.IMPORTANCE_HIGH)
         ch.setSound(null, null)
         nm.createNotificationChannel(ch)
 
-        val open = Intent(this, CallActivity::class.java)
-            .putExtra("name", name).putExtra("num", num)
+        val open = Intent(this, CallActivity::class.java).putExtras(i!!)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
@@ -47,8 +45,6 @@ class RingService : Service() {
         }
         vibrator = getSystemService(Vibrator::class.java)
         vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 800, 600), 0))
-
-        // Safety: stop ringing after 45 seconds like a missed call
         h.postDelayed({ shutdown() }, 45000)
         return START_NOT_STICKY
     }
