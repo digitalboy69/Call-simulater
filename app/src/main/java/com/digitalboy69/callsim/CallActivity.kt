@@ -9,6 +9,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.CallLog
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -29,6 +30,9 @@ class CallActivity : Activity() {
     private var name = "Unknown"
     private var num = ""
     private var label = ""
+    private val ringStart = System.currentTimeMillis()
+    private var connectedAt = 0L
+    private var result = CallLog.Calls.MISSED_TYPE
     private val DIM = 0xFF8590AB.toInt()
     private val BLUE = 0xFF4A6CF7.toInt()
 
@@ -47,6 +51,7 @@ class CallActivity : Activity() {
     }
 
     private fun svc(action: String) { try { startService(Intent(this, RingService::class.java).setAction(action)) } catch (e: Throwable) {} }
+    private fun decline() { result = CallLog.Calls.REJECTED_TYPE; svc("STOP"); finish() }
     private fun spacer(w: Float) = Space(this).apply { layoutParams = LinearLayout.LayoutParams(1, 0, w) }
     private fun page(bg: Drawable, top: Int, bottom: Int) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
@@ -65,11 +70,10 @@ class CallActivity : Activity() {
         val n = txt(name, 34f).apply { maxLines = 1 }
         val l = txt(label.ifBlank { num }, 16f, 0xFFC8C8CE.toInt()).apply { setPadding(0, dp(8), 0, 0) }
         r.addView(n); r.addView(l)
-        val sw = SwipeCall(this, { svc("STOP"); active() }, { svc("STOP"); finish() }, { svc("STOP"); finish() })
+        val sw = SwipeCall(this, { svc("STOP"); active() }, { decline() }, { decline() })
         r.addView(sw, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(r)
 
-        // entrance animation
         listOf(n, l).forEachIndexed { i, v ->
             v.alpha = 0f; v.translationY = -dp(18).toFloat()
             v.animate().alpha(1f).translationY(0f).setStartDelay(i * 90L).setDuration(450).start()
@@ -77,7 +81,6 @@ class CallActivity : Activity() {
         sw.alpha = 0f; sw.translationY = dp(30).toFloat()
         sw.animate().alpha(1f).translationY(0f).setDuration(550).start()
 
-        // slowly drifting background glows
         val g1 = bgd.getDrawable(1) as GradientDrawable
         val g2 = bgd.getDrawable(2) as GradientDrawable
         drift = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -89,11 +92,9 @@ class CallActivity : Activity() {
             }
             start()
         }
-        // unanswered: stop, post "Missed call", close
-        h.postDelayed({ if (!connected) { svc("MISS"); finish() } }, 45000)
+        h.postDelayed({ if (!connected) { result = CallLog.Calls.MISSED_TYPE; svc("MISS"); finish() } }, Prefs.getInt(this, "timeout", 45) * 1000L)
     }
 
-    // Volume key silences the ringtone but keeps the screen, like a real phone
     override fun onKeyDown(k: Int, e: KeyEvent): Boolean {
         if (isIncoming && !connected && (k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN)) { svc("MUTE"); return true }
         return super.onKeyDown(k, e)
@@ -101,13 +102,16 @@ class CallActivity : Activity() {
 
     // =============== OUTGOING + ACTIVE ===============
     private fun outgoing() {
+        result = CallLog.Calls.OUTGOING_TYPE
         callScreen("Calling…")
-        h.postDelayed({ status?.text = "Ringing" }, 1500)
-        h.postDelayed({ connected = true; repaint.forEach { it() }; startTimer() }, 6500)
+        h.postDelayed({ status?.text = "Ringing" }, 1000)
+        h.postDelayed({ connected = true; connectedAt = System.currentTimeMillis(); repaint.forEach { it() }; startTimer() },
+            Prefs.getInt(this, "outdelay", 6) * 1000L)
     }
 
     private fun active() {
-        connected = true; isIncoming = false
+        connected = true; isIncoming = false; connectedAt = System.currentTimeMillis()
+        result = CallLog.Calls.INCOMING_TYPE
         h.removeCallbacksAndMessages(null)
         drift?.cancel()
         callScreen("00:00"); startTimer()
@@ -171,5 +175,12 @@ class CallActivity : Activity() {
     }
 
     override fun onBackPressed() {}
-    override fun onDestroy() { drift?.cancel(); h.removeCallbacksAndMessages(null); super.onDestroy() }
+
+    override fun onDestroy() {
+        drift?.cancel(); h.removeCallbacksAndMessages(null)
+        // Save this call to the phone's real call log (exact start time + exact talk duration)
+        val dur = if (connectedAt > 0) ((System.currentTimeMillis() - connectedAt) / 1000).toInt() else 0
+        CallLogStore.write(this, name, num, result, ringStart, dur)
+        super.onDestroy()
+    }
 }

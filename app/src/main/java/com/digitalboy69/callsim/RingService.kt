@@ -6,6 +6,7 @@ import android.media.AudioAttributes
 import android.media.Ringtone
 import android.media.RingtoneManager
 import android.os.*
+import android.provider.Settings
 
 class RingService : Service() {
     private var ringtone: Ringtone? = null
@@ -19,7 +20,7 @@ class RingService : Service() {
         when (i?.action) {
             "STOP" -> { shutdown(false); return START_NOT_STICKY }
             "MISS" -> { shutdown(true); return START_NOT_STICKY }
-            "MUTE" -> { silence(); return START_NOT_STICKY }   // volume key: stop sound, keep screen
+            "MUTE" -> { silence(); return START_NOT_STICKY }
         }
         val extras = i?.extras
         caller = extras?.getString("name") ?: "Unknown"
@@ -45,7 +46,10 @@ class RingService : Service() {
             .build()
         startForeground(1, n)
 
-        try {
+        // With "display over other apps" allowed, open the call screen directly (works even when unlocked)
+        try { if (Settings.canDrawOverlays(this)) startActivity(open) } catch (e: Throwable) {}
+
+        if (Prefs.getBool(this, "ring", true)) try {
             ringtone = RingtoneManager.getRingtone(this, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))?.apply {
                 audioAttributes = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
@@ -54,11 +58,11 @@ class RingService : Service() {
                 play()
             }
         } catch (e: Throwable) {}
-        try {
+        if (Prefs.getBool(this, "vib", true)) try {
             vibrator = getSystemService(Vibrator::class.java)
             vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 800, 600), 0))
         } catch (e: Throwable) {}
-        h.postDelayed({ shutdown(true) }, 45000)
+        h.postDelayed({ shutdown(true) }, Prefs.getInt(this, "timeout", 45) * 1000L + 1500)
         return START_NOT_STICKY
     }
 
