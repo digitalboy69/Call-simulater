@@ -10,14 +10,19 @@ import android.os.*
 class RingService : Service() {
     private var ringtone: Ringtone? = null
     private var vibrator: Vibrator? = null
+    private var caller = "Unknown"
     private val h = Handler(Looper.getMainLooper())
 
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
-        if (i?.action == "STOP") { shutdown(); return START_NOT_STICKY }
+        when (i?.action) {
+            "STOP" -> { shutdown(false); return START_NOT_STICKY }
+            "MISS" -> { shutdown(true); return START_NOT_STICKY }
+            "MUTE" -> { silence(); return START_NOT_STICKY }   // volume key: stop sound, keep screen
+        }
         val extras = i?.extras
-        val name = extras?.getString("name") ?: "Unknown"
+        caller = extras?.getString("name") ?: "Unknown"
 
         val nm = getSystemService(NotificationManager::class.java)
         val ch = NotificationChannel("calls", "Incoming calls", NotificationManager.IMPORTANCE_HIGH)
@@ -25,7 +30,7 @@ class RingService : Service() {
         nm.createNotificationChannel(ch)
 
         val open = Intent(this, CallActivity::class.java)
-            .putExtra("name", name)
+            .putExtra("name", caller)
             .putExtra("num", extras?.getString("num") ?: "")
             .putExtra("label", extras?.getString("label") ?: "")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -33,7 +38,7 @@ class RingService : Service() {
 
         val n = Notification.Builder(this, "calls")
             .setSmallIcon(android.R.drawable.sym_call_incoming)
-            .setContentTitle(name).setContentText("Incoming call")
+            .setContentTitle(caller).setContentText("Incoming call")
             .setCategory(Notification.CATEGORY_CALL)
             .setOngoing(true).setContentIntent(pi)
             .setFullScreenIntent(pi, true)
@@ -53,16 +58,28 @@ class RingService : Service() {
             vibrator = getSystemService(Vibrator::class.java)
             vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 800, 600), 0))
         } catch (e: Throwable) {}
-        h.postDelayed({ shutdown() }, 45000)
+        h.postDelayed({ shutdown(true) }, 45000)
         return START_NOT_STICKY
     }
 
-    private fun shutdown() {
+    private fun silence() { try { ringtone?.stop(); vibrator?.cancel() } catch (e: Throwable) {} }
+
+    private fun shutdown(missed: Boolean) {
         h.removeCallbacksAndMessages(null)
-        try { ringtone?.stop(); vibrator?.cancel() } catch (e: Throwable) {}
+        silence()
         stopForeground(STOP_FOREGROUND_REMOVE)
+        if (missed) {
+            try {
+                val nm = getSystemService(NotificationManager::class.java)
+                nm.createNotificationChannel(NotificationChannel("missed", "Missed calls", NotificationManager.IMPORTANCE_DEFAULT))
+                nm.notify(2, Notification.Builder(this, "missed")
+                    .setSmallIcon(android.R.drawable.sym_call_missed)
+                    .setContentTitle("Missed call").setContentText(caller)
+                    .setAutoCancel(true).build())
+            } catch (e: Throwable) {}
+        }
         stopSelf()
     }
 
-    override fun onDestroy() { try { ringtone?.stop(); vibrator?.cancel() } catch (e: Throwable) {}; super.onDestroy() }
+    override fun onDestroy() { silence(); super.onDestroy() }
 }
