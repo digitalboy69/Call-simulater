@@ -7,8 +7,10 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.widget.*
@@ -69,7 +71,8 @@ class MainActivity : Activity() {
             setOnClickListener { start(name.text.toString().ifBlank { "Unknown" }, num.text.toString(), label.text.toString()) }
         }
         root.addView(go)
-        setContentView(scroll); CrashLog.show(this)
+        setContentView(scroll)
+        CrashLog.show(this)
         refresh()
     }
 
@@ -108,7 +111,19 @@ class MainActivity : Activity() {
         val fire = PendingIntent.getBroadcast(this, 0, Intent(this, CallReceiver::class.java).putExtras(extras),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val show = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        getSystemService(AlarmManager::class.java).setAlarmClock(AlarmManager.AlarmClockInfo(at, show), fire)
-        Toast.makeText(this, "Call scheduled. You can lock your phone now.", Toast.LENGTH_LONG).show()
+        val am = getSystemService(AlarmManager::class.java)
+        try {
+            if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
+                // Ask for the "Alarms & reminders" permission, then use a softer alarm meanwhile
+                try { startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + packageName))) } catch (e: Throwable) {}
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, fire)
+            } else {
+                am.setAlarmClock(AlarmManager.AlarmClockInfo(at, show), fire)
+            }
+            Toast.makeText(this, "Call scheduled. You can lock your phone now.", Toast.LENGTH_LONG).show()
+        } catch (e: SecurityException) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, fire)
+            Toast.makeText(this, "Scheduled (may be a few seconds late). Allow Alarms & reminders for exact timing.", Toast.LENGTH_LONG).show()
+        }
     }
 }
