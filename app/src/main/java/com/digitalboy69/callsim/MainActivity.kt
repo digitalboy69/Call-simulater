@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -17,10 +18,12 @@ import android.os.Bundle
 import android.provider.CallLog
 import android.provider.Settings
 import android.text.InputType
+import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.*
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -38,10 +41,18 @@ class MainActivity : Activity() {
     private var logTab = 0
     private var sheetOpen = false
     private var selecting = false
+    private var loading = false
+    private var todayStart = 0L
+    private var yearStart = 0L
+    private var allLogs: List<LogEntry> = emptyList()
     private val picked = HashSet<Long>()
     private val typed = StringBuilder()
     private var contacts = mutableListOf<Contact>()
     private var tone: ToneGenerator? = null
+    private val fTime = SimpleDateFormat("hh:mm a", Locale.getDefault())
+    private val fMonth = SimpleDateFormat("MMM d", Locale.getDefault())
+    private val fFull = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
+    private val logAdapter = LogAdapter()
 
     private lateinit var title: TextView
     private lateinit var selBtn: ImageView
@@ -49,7 +60,8 @@ class MainActivity : Activity() {
     private lateinit var dialView: LinearLayout
     private lateinit var contactsView: LinearLayout
     private lateinit var favView: LinearLayout
-    private lateinit var logList: LinearLayout
+    private lateinit var logLv: ListView
+    private lateinit var logMsg: TextView
     private lateinit var contactsList: LinearLayout
     private lateinit var favList: LinearLayout
     private lateinit var fab: ImageView
@@ -62,6 +74,7 @@ class MainActivity : Activity() {
     private fun cell(v: View) = LinearLayout(this).apply { gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(0, -2, 1f); addView(v) }
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
     private fun pad(v: View, p: Int) = v.setPadding(dp(p), dp(p), dp(p), dp(p))
+    private fun full() = LinearLayout.LayoutParams(-1, -1)
 
     private fun pressFx(v: View) {
         v.setOnTouchListener { x, e ->
@@ -75,10 +88,19 @@ class MainActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        try { setup() } catch (e: Throwable) { showFatal(e) }
+    }
+
+    // If anything ever fails at startup, show the error instead of a blank screen
+    private fun showFatal(e: Throwable) {
+        val t = TextView(this).apply { text = "Startup error (send this to Claude):\n\n" + Log.getStackTraceString(e); setTextColor(Color.WHITE); setPadding(dp(20), dp(60), dp(20), dp(20)) }
+        setContentView(ScrollView(this).apply { setBackgroundColor(Color.BLACK); addView(t) })
+    }
+
+    private fun setup() {
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-        askPermissions()
         contacts = Contacts.load(this)
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK) }
@@ -93,6 +115,7 @@ class MainActivity : Activity() {
         root.addView(body)
         buildDial(); buildContacts(); buildFav()
 
+        root.addView(View(this).apply { setBackgroundColor(0xFF1E1E1E.toInt()); layoutParams = LinearLayout.LayoutParams(-1, dp(1)) })
         val nav = LinearLayout(this).apply { setPadding(0, dp(4), 0, dp(20)); setBackgroundColor(Color.BLACK) }
         listOf(R.drawable.ic_call to "Dial", R.drawable.ic_people to "Contacts", R.drawable.ic_star to "Favorites").forEachIndexed { i, (r, l) ->
             val ic = icon(r, 26, GRAY); val tv = txt(l, 14f, GRAY).apply { setPadding(0, dp(4), 0, 0) }
@@ -103,47 +126,63 @@ class MainActivity : Activity() {
             })
             navItems.add(ic to tv)
         }
-        root.addView(View(this).apply { setBackgroundColor(0xFF1E1E1E.toInt()); layoutParams = LinearLayout.LayoutParams(-1, dp(1)) }, root.childCount - 0)
         root.addView(nav)
         setContentView(root)
         setPage(0)
         CrashLog.show(this)
+        askPermissions(true)
     }
 
-    private fun askPermissions() {
-        val need = arrayListOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG, Manifest.permission.WRITE_CALL_LOG)
-        if (Build.VERSION.SDK_INT >= 33) need.add(Manifest.permission.POST_NOTIFICATIONS)
-        requestPermissions(need.toTypedArray(), 1)
+    private fun askPermissions(quiet: Boolean = false) {
+        val all = arrayListOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG, Manifest.permission.WRITE_CALL_LOG)
+        if (Build.VERSION.SDK_INT >= 33) all.add(Manifest.permission.POST_NOTIFICATIONS)
+        val need = all.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 1) else if (!quiet) toast("All permissions already granted")
     }
 
-    override fun onResume() { super.onResume(); (application as App).startWatcher(); if (page == 0) renderLog() }
-    override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) { (application as App).startWatcher(); if (page == 0) renderLog() }
+    override fun onResume() { super.onResume(); try { (application as App).startWatcher() } catch (e: Throwable) {}; if (page == 0) loadLogs() }
+    override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) { try { (application as App).startWatcher() } catch (e: Throwable) {}; if (page == 0) loadLogs() }
     override fun onDestroy() { tone?.release(); super.onDestroy() }
     override fun onBackPressed() { if (sheetOpen) closeSheet() else super.onBackPressed() }
 
     private fun setPage(p: Int) {
-        page = p; if (p != 0) { closeSheet(); selecting = false }
+        page = p; if (p != 0) { closeSheet(); if (selecting) { selecting = false; picked.clear(); selBtn.setColorFilter(Color.WHITE) } }
         body.removeAllViews()
         body.addView(when (p) { 0 -> dialView; 1 -> contactsView; else -> favView })
         title.text = when (p) { 0 -> "Dial"; 1 -> "Contacts"; else -> "Favorites" }
         selBtn.visibility = if (p == 0) View.VISIBLE else View.GONE
         navItems.forEachIndexed { i, (ic, tv) -> val c = if (i == p) LAV else GRAY; ic.setColorFilter(c); tv.setTextColor(c) }
-        if (p == 0) renderLog() else renderContacts()
-        body.alpha = 0f; body.animate().alpha(1f).setDuration(180).start()
+        if (p == 0) loadLogs() else renderContacts()
     }
 
     // ================= DIAL PAGE =================
     private fun buildDial() {
-        dialView = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        dialView = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = full() }
         val tabRow = LinearLayout(this); val lineRow = LinearLayout(this)
         listOf("ALL", "MISSED").forEachIndexed { i, l ->
-            val t = txt(l, 16f, Color.WHITE).apply { layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f); setOnClickListener { logTab = i; renderLog() } }
+            val t = txt(l, 16f, Color.WHITE).apply { layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f); setOnClickListener { logTab = i; applyFilter() } }
             val u = View(this).apply { layoutParams = LinearLayout.LayoutParams(0, dp(2), 1f) }
             tabRow.addView(t); lineRow.addView(u); logTabs.add(t to u)
         }
         dialView.addView(tabRow); dialView.addView(lineRow)
-        logList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(40), 0, dp(90)) }
-        dialView.addView(ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(logList); layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) })
+
+        logMsg = txt("", 15f, GRAY).apply {
+            visibility = View.GONE; setPadding(dp(30), dp(40), dp(30), dp(8))
+            setOnClickListener { if (!CallLogStore.can(this@MainActivity, Manifest.permission.READ_CALL_LOG)) askPermissions() }
+        }
+        dialView.addView(logMsg)
+
+        logLv = ListView(this).apply {
+            divider = null; dividerHeight = 0; setSelector(android.R.color.transparent)
+            isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+            clipToPadding = false; setPadding(0, dp(36), 0, dp(90))
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            adapter = logAdapter
+            setOnItemClickListener { _, _, p, _ -> if (p < logAdapter.data.size) onLogClick(logAdapter.data[p]) }
+            setOnItemLongClickListener { _, _, p, _ -> if (p < logAdapter.data.size) onLogLong(logAdapter.data[p]); true }
+        }
+        dialView.addView(logLv)
+
         fab = icon(R.drawable.ic_dialpad, 56, INK).apply {
             pad(this, 16); background = oval(0xFFD0BCFF.toInt())
             layoutParams = LinearLayout.LayoutParams(dp(56), dp(56)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = -dp(70); bottomMargin = dp(14) }
@@ -155,10 +194,10 @@ class MainActivity : Activity() {
     }
 
     private fun buildSheet() {
-        val r = dp(28).toFloat()
+        val cr = dp(28).toFloat()
         sheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE
-            background = GradientDrawable().apply { setColor(0xFF050505.toInt()); setStroke(dp(1), 0xFF2C2C2C.toInt()); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
+            background = GradientDrawable().apply { setColor(0xFF050505.toInt()); setStroke(dp(1), 0xFF2C2C2C.toInt()); cornerRadii = floatArrayOf(cr, cr, cr, cr, 0f, 0f, 0f, 0f) }
         }
         var y0 = 0f
         val handle = View(this).apply { background = rr(0xFFDADADA.toInt(), 2); layoutParams = LinearLayout.LayoutParams(dp(39), dp(4)) }
@@ -214,28 +253,28 @@ class MainActivity : Activity() {
 
     private fun press(ch: String) {
         typed.append(ch); updateNum()
-        performHapticFeedbackSafe()
+        try { window.decorView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) } catch (e: Throwable) {}
         try {
             if (tone == null) tone = ToneGenerator(AudioManager.STREAM_DTMF, 70)
             val c = ch[0]
             if (c != '+') tone?.startTone(if (c in '0'..'9') c - '0' else if (c == '*') 10 else 11, 110)
         } catch (e: Throwable) {}
     }
-    private fun performHapticFeedbackSafe() { try { window.decorView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) } catch (e: Throwable) {} }
 
     private fun updateNum() { numView.text = typed.toString(); numView.visibility = if (typed.isEmpty()) View.GONE else View.VISIBLE }
 
     private fun openSheet() {
         if (sheetOpen) return
         sheetOpen = true; fab.visibility = View.GONE
-        sheet.visibility = View.VISIBLE; sheet.alpha = 0f; sheet.translationY = dp(90).toFloat()
-        sheet.animate().alpha(1f).translationY(0f).setDuration(240).start()
+        sheet.visibility = View.VISIBLE; sheet.translationY = dp(120).toFloat()
+        sheet.animate().translationY(0f).setDuration(220).withLayer().start()
     }
 
     private fun closeSheet() {
         if (!sheetOpen) return
         sheetOpen = false
-        sheet.animate().alpha(0f).translationY(dp(90).toFloat()).setDuration(180).withEndAction { sheet.visibility = View.GONE; fab.visibility = View.VISIBLE }.start()
+        sheet.animate().translationY(dp(120).toFloat()).setDuration(170).withLayer()
+            .withEndAction { sheet.visibility = View.GONE; sheet.translationY = 0f; fab.visibility = View.VISIBLE }.start()
     }
 
     private fun dial(receive: Boolean) {
@@ -250,79 +289,115 @@ class MainActivity : Activity() {
         Fake.start(this, c?.name ?: n, n, c?.label ?: "", if (receive) "receive" else "dial", if (receive) Prefs.getInt(this, "delay", 0) else 0)
     }
 
-    // ---- call log list
+    // ---- call log list (recycling ListView, loaded off the main thread)
+    private fun loadLogs() {
+        if (!CallLogStore.can(this, Manifest.permission.READ_CALL_LOG)) {
+            allLogs = emptyList(); applyFilter(); return
+        }
+        if (loading) return
+        loading = true
+        Io.ex.execute {
+            val rows = CallLogStore.read(this)
+            runOnUiThread { loading = false; if (!isDestroyed) { allLogs = rows; applyFilter() } }
+        }
+    }
+
+    private fun applyFilter() {
+        val now = Calendar.getInstance()
+        val c = Calendar.getInstance(); c.set(Calendar.HOUR_OF_DAY, 0); c.set(Calendar.MINUTE, 0); c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0)
+        todayStart = c.timeInMillis
+        c.set(Calendar.DAY_OF_YEAR, 1); yearStart = c.timeInMillis
+        logTabs.forEachIndexed { i, (t, u) -> t.alpha = if (i == logTab) 1f else 0.75f; u.setBackgroundColor(if (i == logTab) LAV else 0x22FFFFFF) }
+        logAdapter.data = allLogs.filter { logTab == 0 || it.type == CallLog.Calls.MISSED_TYPE }
+        logAdapter.notifyDataSetChanged()
+        val noPerm = !CallLogStore.can(this, Manifest.permission.READ_CALL_LOG)
+        logMsg.text = if (noPerm) "Allow call log access to see and save your calls here.\n\nTap to allow." else "No calls yet"
+        logMsg.visibility = if (noPerm || logAdapter.data.isEmpty()) View.VISIBLE else View.GONE
+    }
+
+    private fun onLogClick(e: LogEntry) {
+        if (selecting) { if (!picked.add(e.id)) picked.remove(e.id); logAdapter.notifyDataSetChanged() }
+        else Fake.start(this, if (e.name.isNotBlank()) e.name else e.num, e.num, "", "dial", 0)                  // tap  = dial
+    }
+
+    private fun onLogLong(e: LogEntry) {
+        Fake.start(this, if (e.name.isNotBlank()) e.name else e.num, e.num, "", "receive", Prefs.getInt(this, "delay", 0))   // hold = receive call
+    }
+
     private fun selectClick() {
         if (!selecting) { selecting = true; picked.clear(); toast("Tap calls to select, tap the box again to delete") }
         else if (picked.isEmpty()) selecting = false
-        else AlertDialog.Builder(this, DARK).setTitle("Delete " + picked.size + " call(s)?")
-            .setPositiveButton("Delete") { _, _ -> picked.forEach { CallLogStore.delete(this, it) }; picked.clear(); selecting = false; renderLog() }
-            .setNegativeButton("Cancel", null).show()
+        else {
+            val ids = picked.toList()
+            AlertDialog.Builder(this, DARK).setTitle("Delete " + ids.size + " call(s)?")
+                .setPositiveButton("Delete") { _, _ ->
+                    picked.clear(); selecting = false; selBtn.setColorFilter(Color.WHITE)
+                    Io.ex.execute { ids.forEach { CallLogStore.delete(this, it) }; runOnUiThread { loadLogs() } }
+                    logAdapter.notifyDataSetChanged()
+                }.setNegativeButton("Cancel", null).show()
+        }
         selBtn.setColorFilter(if (selecting) LAV else Color.WHITE)
-        renderLog()
+        logAdapter.notifyDataSetChanged()
     }
 
-    private fun renderLog() {
-        logTabs.forEachIndexed { i, (t, u) -> t.alpha = if (i == logTab) 1f else 0.75f; u.setBackgroundColor(if (i == logTab) LAV else 0x22FFFFFF) }
-        logList.removeAllViews()
-        if (!CallLogStore.can(this, Manifest.permission.READ_CALL_LOG)) {
-            logList.addView(txt("Allow call log access to see and save your calls here.", 15f, GRAY).apply { setPadding(dp(30), dp(40), dp(30), dp(16)) })
-            logList.addView(txt("Allow", 15f, INK, true).apply {
-                background = rr(LAV, 20); setPadding(dp(28), dp(12), dp(28), dp(12))
-                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL }
-                setOnClickListener { askPermissions() }
-            })
-            return
-        }
-        val all = CallLogStore.read(this).filter { logTab == 0 || it.type == CallLog.Calls.MISSED_TYPE }
-        if (all.isEmpty()) logList.addView(txt("No calls yet", 15f, GRAY).apply { setPadding(0, dp(60), 0, 0) })
-        all.forEach { logList.addView(logRow(it)) }
-    }
-
-    private fun logRow(e: LogEntry): LinearLayout {
-        val missed = e.type == CallLog.Calls.MISSED_TYPE
-        val named = e.name.isNotBlank()
-        val sub = (if (named) e.num else e.geo.ifBlank { "Unknown location" }) + (if (e.dur > 0) "   ·   " + dur(e.dur) else "")
-        val left: View = when (e.type) {
-            CallLog.Calls.OUTGOING_TYPE -> icon(R.drawable.ic_call_made, 22, GRAY)
-            CallLog.Calls.MISSED_TYPE -> icon(R.drawable.ic_call_missed, 22, RED)
-            else -> View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)) }
-        }
-        (left.layoutParams as LinearLayout.LayoutParams).rightMargin = dp(17)
-        val info = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-            addView(txt(if (named) e.name else e.num, 19f, if (missed) RED else Color.WHITE).apply { gravity = Gravity.START; maxLines = 1 })
-            addView(txt(sub, 14f, 0xFF9A9A9A.toInt()).apply { gravity = Gravity.START; maxLines = 1; setPadding(0, dp(4), 0, 0) })
-        }
-        val time = txt(timeLabel(e.date), 15f, 0xFF9A9A9A.toInt()).apply { setPadding(dp(8), 0, dp(10), 0) }
-        val inf = icon(R.drawable.ic_info, 26, GRAY).apply { setOnClickListener { showLog(e) } }
-        return LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(20), dp(13), dp(18), dp(13))
-            setBackgroundColor(if (e.id in picked) 0x33CDB8F5 else 0)
-            addView(left); addView(info); addView(time); addView(inf)
-            setOnClickListener {
-                if (selecting) { if (!picked.add(e.id)) picked.remove(e.id); renderLog() }
-                else Fake.start(this@MainActivity, if (named) e.name else e.num, e.num, "", "dial", 0)      // tap  = dial
-            }
-            setOnLongClickListener {                                                                          // hold = receive call
-                Fake.start(this@MainActivity, if (named) e.name else e.num, e.num, "", "receive", Prefs.getInt(this@MainActivity, "delay", 0)); true
-            }
-        }
-    }
-
-    private fun timeLabel(ms: Long): String {
-        val c = Calendar.getInstance(); val n = Calendar.getInstance(); c.timeInMillis = ms
-        val loc = Locale.getDefault()
-        return when {
-            c.get(Calendar.YEAR) == n.get(Calendar.YEAR) && c.get(Calendar.DAY_OF_YEAR) == n.get(Calendar.DAY_OF_YEAR) -> SimpleDateFormat("hh:mm a", loc).format(Date(ms))
-            c.get(Calendar.YEAR) == n.get(Calendar.YEAR) -> SimpleDateFormat("MMM d", loc).format(Date(ms))
-            else -> SimpleDateFormat("MMM d, yyyy", loc).format(Date(ms))
-        }
+    private fun timeLabel(ms: Long): String = when {
+        ms >= todayStart -> fTime.format(Date(ms))
+        ms >= yearStart -> fMonth.format(Date(ms))
+        else -> fFull.format(Date(ms))
     }
 
     private fun dur(s: Long): String = when {
         s < 60 -> s.toString() + "s"
         s < 3600 -> (s / 60).toString() + "m " + (s % 60) + "s"
         else -> (s / 3600).toString() + "h " + ((s % 3600) / 60) + "m " + (s % 60) + "s"
+    }
+
+    private inner class RowH {
+        val left = ImageView(this@MainActivity).apply { layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { rightMargin = dp(17) } }
+        val name = txt("", 19f, Color.WHITE).apply { gravity = Gravity.START; maxLines = 1 }
+        val sub = txt("", 14f, 0xFF9A9A9A.toInt()).apply { gravity = Gravity.START; maxLines = 1; setPadding(0, dp(4), 0, 0) }
+        val time = txt("", 15f, 0xFF9A9A9A.toInt()).apply { setPadding(dp(8), 0, dp(10), 0) }
+        val inf = icon(R.drawable.ic_info, 26, GRAY)
+        var e: LogEntry? = null
+        val root = LinearLayout(this@MainActivity).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(20), dp(13), dp(18), dp(13))
+            addView(left)
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f); addView(name); addView(sub)
+            })
+            addView(time); addView(inf)
+        }
+        init { inf.setOnClickListener { e?.let { showLog(it) } } }
+
+        fun bind(x: LogEntry) {
+            e = x
+            val missed = x.type == CallLog.Calls.MISSED_TYPE
+            val named = x.name.isNotBlank()
+            name.text = if (named) x.name else x.num
+            name.setTextColor(if (missed) RED else Color.WHITE)
+            sub.text = (if (named) x.num else x.geo.ifBlank { "Unknown location" }) + (if (x.dur > 0) "   ·   " + dur(x.dur) else "")
+            time.text = timeLabel(x.date)
+            when (x.type) {
+                CallLog.Calls.OUTGOING_TYPE -> { left.setImageResource(R.drawable.ic_call_made); left.setColorFilter(GRAY) }
+                CallLog.Calls.MISSED_TYPE -> { left.setImageResource(R.drawable.ic_call_missed); left.setColorFilter(RED) }
+                else -> left.setImageDrawable(null)
+            }
+            root.setBackgroundColor(if (x.id in picked) 0x33CDB8F5 else 0)
+        }
+    }
+
+    private inner class LogAdapter : BaseAdapter() {
+        var data: List<LogEntry> = emptyList()
+        override fun getCount() = data.size
+        override fun getItem(p: Int): Any = data[p]
+        override fun getItemId(p: Int) = data[p].id
+        override fun getView(p: Int, cv: View?, parent: ViewGroup?): View {
+            val holder: RowH
+            val v: View
+            if (cv == null) { holder = RowH(); v = holder.root; v.tag = holder } else { v = cv; holder = cv.tag as RowH }
+            holder.bind(data[p])
+            return v
+        }
     }
 
     private fun showLog(e: LogEntry) {
@@ -333,7 +408,9 @@ class MainActivity : Activity() {
             "\nTime:  " + SimpleDateFormat("hh:mm:ss a", loc).format(Date(e.date)) +
             "\nDuration:  " + dur(e.dur) + "  (" + e.dur + " sec)"
         val b = AlertDialog.Builder(this, DARK).setTitle(if (e.name.isNotBlank()) e.name else e.num).setMessage(msg).setPositiveButton("Close", null)
-        if (CallLogStore.can(this, Manifest.permission.WRITE_CALL_LOG)) b.setNeutralButton("Delete") { _, _ -> CallLogStore.delete(this, e.id); renderLog() }
+        if (CallLogStore.can(this, Manifest.permission.WRITE_CALL_LOG)) b.setNeutralButton("Delete") { _, _ ->
+            Io.ex.execute { CallLogStore.delete(this, e.id); runOnUiThread { loadLogs() } }
+        }
         b.show()
     }
 
@@ -341,7 +418,7 @@ class MainActivity : Activity() {
     private fun scrollList(list: LinearLayout) = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(list); layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) }
 
     private fun buildContacts() {
-        contactsView = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        contactsView = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = full() }
         contactsList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(20), 0, dp(90)) }
         contactsView.addView(scrollList(contactsList))
         val add = icon(R.drawable.ic_add, 56, INK).apply {
@@ -353,7 +430,7 @@ class MainActivity : Activity() {
     }
 
     private fun buildFav() {
-        favView = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        favView = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = full() }
         favList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(20), 0, dp(20)) }
         favView.addView(scrollList(favList))
     }
@@ -382,8 +459,8 @@ class MainActivity : Activity() {
         return LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(20), dp(10), dp(8), dp(10))
             addView(avatar); addView(info); addView(star); addView(del)
-            setOnClickListener { Fake.start(this@MainActivity, c.name, c.num, c.label, "dial", 0) }                                              // tap  = dial
-            setOnLongClickListener { Fake.start(this@MainActivity, c.name, c.num, c.label, "receive", Prefs.getInt(this@MainActivity, "delay", 0)); true } // hold = receive
+            setOnClickListener { Fake.start(this@MainActivity, c.name, c.num, c.label, "dial", 0) }
+            setOnLongClickListener { Fake.start(this@MainActivity, c.name, c.num, c.label, "receive", Prefs.getInt(this@MainActivity, "delay", 0)); true }
         }
     }
 
@@ -460,7 +537,7 @@ class MainActivity : Activity() {
                 val name = nm.text.toString().trim().ifEmpty { c?.name ?: n.ifEmpty { "Unknown" } }
                 val type = when (rg.checkedRadioButtonId - 100) { 1 -> "dial"; 2 -> "missed"; else -> "receive" }
                 Fake.start(this, name, n, c?.label ?: "", type, tm.text.toString().toIntOrNull() ?: 0)
-                if (page == 0) renderLog()
+                if (type == "missed") Io.ex.execute { runOnUiThread { loadLogs() } }
             }.setNegativeButton("Cancel", null).show()
     }
 

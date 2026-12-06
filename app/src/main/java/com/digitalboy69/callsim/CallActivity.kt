@@ -1,11 +1,9 @@
 package com.digitalboy69.callsim
 
-import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -24,8 +22,8 @@ class CallActivity : Activity() {
     private var secs = 0
     private var connected = false
     private var isIncoming = false
+    private var saved = false
     private var status: TextView? = null
-    private var drift: ValueAnimator? = null
     private val repaint = mutableListOf<() -> Unit>()
     private var name = "Unknown"
     private var num = ""
@@ -64,8 +62,7 @@ class CallActivity : Activity() {
     // =============== INCOMING ===============
     private fun incoming() {
         isIncoming = true
-        val bgd = darkBg()
-        val r = page(bgd, 70, 0)
+        val r = page(darkBg(), 70, 0)
         r.setPadding(0, dp(70), 0, 0)
         val n = txt(name, 34f).apply { maxLines = 1 }
         val l = txt(label.ifBlank { num }, 16f, 0xFFC8C8CE.toInt()).apply { setPadding(0, dp(8), 0, 0) }
@@ -74,24 +71,14 @@ class CallActivity : Activity() {
         r.addView(sw, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(r)
 
-        listOf(n, l).forEachIndexed { i, v ->
-            v.alpha = 0f; v.translationY = -dp(18).toFloat()
-            v.animate().alpha(1f).translationY(0f).setStartDelay(i * 90L).setDuration(450).start()
+        // light entrance animation (with a safety net so nothing can stay invisible)
+        val views = listOf<View>(n, l, sw)
+        views.forEachIndexed { i, v ->
+            v.alpha = 0f; v.translationY = dp(if (i < 2) -16 else 26).toFloat()
+            v.animate().alpha(1f).translationY(0f).setStartDelay(i * 80L).setDuration(380).start()
         }
-        sw.alpha = 0f; sw.translationY = dp(30).toFloat()
-        sw.animate().alpha(1f).translationY(0f).setDuration(550).start()
+        h.postDelayed({ views.forEach { it.alpha = 1f; it.translationY = 0f } }, 900)
 
-        val g1 = bgd.getDrawable(1) as GradientDrawable
-        val g2 = bgd.getDrawable(2) as GradientDrawable
-        drift = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 7000; repeatCount = ValueAnimator.INFINITE; repeatMode = ValueAnimator.REVERSE
-            addUpdateListener {
-                val f = it.animatedValue as Float
-                g1.setGradientCenter(0.9f - 0.25f * f, 0.62f + 0.10f * f)
-                g2.setGradientCenter(0.05f + 0.30f * f, 0.50f - 0.10f * f)
-            }
-            start()
-        }
         h.postDelayed({ if (!connected) { result = CallLog.Calls.MISSED_TYPE; svc("MISS"); finish() } },
             intent.extras.intOr("ring_for", Prefs.getInt(this, "timeout", 45)) * 1000L)
     }
@@ -114,7 +101,6 @@ class CallActivity : Activity() {
         connected = true; isIncoming = false; connectedAt = System.currentTimeMillis()
         result = CallLog.Calls.INCOMING_TYPE
         h.removeCallbacksAndMessages(null)
-        drift?.cancel()
         callScreen("00:00"); startTimer()
     }
 
@@ -174,15 +160,20 @@ class CallActivity : Activity() {
         b.addView(cell(icon(R.drawable.ic_dialpad, 28, Color.WHITE))); b.addView(cell(end)); b.addView(cell(sp))
         r.addView(b, LinearLayout.LayoutParams(-1, dp(110)))
         setContentView(r)
-        r.alpha = 0f; r.animate().alpha(1f).setDuration(260).start()
+        r.alpha = 0f; r.animate().alpha(1f).setDuration(200).start()
+        h.postDelayed({ r.alpha = 1f }, 500)
+    }
+
+    // Save to the phone's call log in the background; done as soon as the call screen closes
+    private fun saveLog() {
+        if (saved) return
+        saved = true
+        val dur = if (connectedAt > 0) ((System.currentTimeMillis() - connectedAt) / 1000).toInt() else 0
+        val app = applicationContext; val n = name; val nu = num; val ty = result; val st = ringStart
+        Io.ex.execute { CallLogStore.write(app, n, nu, ty, st, dur) }
     }
 
     override fun onBackPressed() {}
-
-    override fun onDestroy() {
-        drift?.cancel(); h.removeCallbacksAndMessages(null)
-        val dur = if (connectedAt > 0) ((System.currentTimeMillis() - connectedAt) / 1000).toInt() else 0
-        CallLogStore.write(this, name, num, result, ringStart, dur)
-        super.onDestroy()
-    }
+    override fun onPause() { if (isFinishing) saveLog(); super.onPause() }
+    override fun onDestroy() { h.removeCallbacksAndMessages(null); saveLog(); super.onDestroy() }
 }
