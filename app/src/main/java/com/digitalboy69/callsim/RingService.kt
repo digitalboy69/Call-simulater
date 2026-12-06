@@ -71,6 +71,16 @@ class RingService : Service() {
         h.removeCallbacksAndMessages(null)
         silence()
         stopForeground(STOP_FOREGROUND_REMOVE)
+        if (missed) {
+            try {
+                val nm = getSystemService(NotificationManager::class.java)
+                nm.createNotificationChannel(NotificationChannel("missed", "Missed calls", NotificationManager.IMPORTANCE_DEFAULT))
+                nm.notify(2, Notification.Builder(this, "missed")
+                    .setSmallIcon(android.R.drawable.sym_call_missed)
+                    .setContentTitle("Missed call").setContentText(caller)
+                    .setAutoCancel(true).build())
+            } catch (e: Throwable) {}
+        }
         stopSelf()
     }
 

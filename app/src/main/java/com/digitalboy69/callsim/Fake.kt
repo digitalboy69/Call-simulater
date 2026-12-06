@@ -72,13 +72,6 @@ object Fake {
     }
 }
 
-class CallReceiver : BroadcastReceiver() {
-    override fun onReceive(c: Context, i: Intent) {
-        if (i.getStringExtra("mode") == "missed") { Fake.missed(c, i.getStringExtra("name") ?: "", i.getStringExtra("num") ?: ""); return }
-        try { c.startForegroundService(Intent(c, RingService::class.java).putExtras(i)) } catch (e: Throwable) {}
-    }
-}
-
 /** Tasker / MacroDroid entry. Extras: number, name, label, type, delay, ring_for, answer_after, talk_for */
 class AutoReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
