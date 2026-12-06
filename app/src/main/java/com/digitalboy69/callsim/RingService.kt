@@ -22,32 +22,31 @@ class RingService : Service() {
             "MISS" -> { shutdown(true); return START_NOT_STICKY }
             "MUTE" -> { silence(); return START_NOT_STICKY }
         }
-        val extras = i?.extras
-        caller = extras?.getString("name") ?: "Unknown"
+        val extras = i?.extras ?: Bundle()
+        caller = extras.getString("name") ?: "Unknown"
+        val outMode = extras.getString("mode") == "out"
 
         val nm = getSystemService(NotificationManager::class.java)
         val ch = NotificationChannel("calls", "Incoming calls", NotificationManager.IMPORTANCE_HIGH)
         ch.setSound(null, null)
         nm.createNotificationChannel(ch)
 
-        val open = Intent(this, CallActivity::class.java)
-            .putExtra("name", caller)
-            .putExtra("num", extras?.getString("num") ?: "")
-            .putExtra("label", extras?.getString("label") ?: "")
+        val open = Intent(this, CallActivity::class.java).putExtras(extras)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
         val n = Notification.Builder(this, "calls")
             .setSmallIcon(android.R.drawable.sym_call_incoming)
-            .setContentTitle(caller).setContentText("Incoming call")
+            .setContentTitle(caller).setContentText(if (outMode) "Calling…" else "Incoming call")
             .setCategory(Notification.CATEGORY_CALL)
             .setOngoing(true).setContentIntent(pi)
             .setFullScreenIntent(pi, true)
             .build()
         startForeground(1, n)
 
-        // With "display over other apps" allowed, open the call screen directly (works even when unlocked)
         try { if (Settings.canDrawOverlays(this)) startActivity(open) } catch (e: Throwable) {}
+
+        if (outMode) { h.postDelayed({ shutdown(false) }, 8000); return START_NOT_STICKY }
 
         if (Prefs.getBool(this, "ring", true)) try {
             ringtone = RingtoneManager.getRingtone(this, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))?.apply {
@@ -62,7 +61,7 @@ class RingService : Service() {
             vibrator = getSystemService(Vibrator::class.java)
             vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 800, 600), 0))
         } catch (e: Throwable) {}
-        h.postDelayed({ shutdown(true) }, Prefs.getInt(this, "timeout", 45) * 1000L + 1500)
+        h.postDelayed({ shutdown(true) }, extras.intOr("ring_for", Prefs.getInt(this, "timeout", 45)) * 1000L + 1500)
         return START_NOT_STICKY
     }
 
@@ -72,16 +71,6 @@ class RingService : Service() {
         h.removeCallbacksAndMessages(null)
         silence()
         stopForeground(STOP_FOREGROUND_REMOVE)
-        if (missed) {
-            try {
-                val nm = getSystemService(NotificationManager::class.java)
-                nm.createNotificationChannel(NotificationChannel("missed", "Missed calls", NotificationManager.IMPORTANCE_DEFAULT))
-                nm.notify(2, Notification.Builder(this, "missed")
-                    .setSmallIcon(android.R.drawable.sym_call_missed)
-                    .setContentTitle("Missed call").setContentText(caller)
-                    .setAutoCancel(true).build())
-            } catch (e: Throwable) {}
-        }
         stopSelf()
     }
 

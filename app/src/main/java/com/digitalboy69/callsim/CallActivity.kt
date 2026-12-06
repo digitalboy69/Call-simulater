@@ -92,7 +92,8 @@ class CallActivity : Activity() {
             }
             start()
         }
-        h.postDelayed({ if (!connected) { result = CallLog.Calls.MISSED_TYPE; svc("MISS"); finish() } }, Prefs.getInt(this, "timeout", 45) * 1000L)
+        h.postDelayed({ if (!connected) { result = CallLog.Calls.MISSED_TYPE; svc("MISS"); finish() } },
+            intent.extras.intOr("ring_for", Prefs.getInt(this, "timeout", 45)) * 1000L)
     }
 
     override fun onKeyDown(k: Int, e: KeyEvent): Boolean {
@@ -106,7 +107,7 @@ class CallActivity : Activity() {
         callScreen("Calling…")
         h.postDelayed({ status?.text = "Ringing" }, 1000)
         h.postDelayed({ connected = true; connectedAt = System.currentTimeMillis(); repaint.forEach { it() }; startTimer() },
-            Prefs.getInt(this, "outdelay", 6) * 1000L)
+            intent.extras.intOr("answer_after", Prefs.getInt(this, "outdelay", 6)) * 1000L)
     }
 
     private fun active() {
@@ -123,6 +124,8 @@ class CallActivity : Activity() {
         h.postDelayed(object : Runnable {
             override fun run() { secs++; status?.text = String.format("%02d:%02d", secs / 60, secs % 60); h.postDelayed(this, 1000) }
         }, 1000)
+        val talk = intent.extras.intOr("talk_for", 0)
+        if (talk > 0) h.postDelayed({ finish() }, talk * 1000L)
     }
 
     private fun tile(res: Int, text: String, dimmed: Boolean, toggle: Boolean, fixed: Int = 0): LinearLayout {
@@ -178,7 +181,6 @@ class CallActivity : Activity() {
 
     override fun onDestroy() {
         drift?.cancel(); h.removeCallbacksAndMessages(null)
-        // Save this call to the phone's real call log (exact start time + exact talk duration)
         val dur = if (connectedAt > 0) ((System.currentTimeMillis() - connectedAt) / 1000).toInt() else 0
         CallLogStore.write(this, name, num, result, ringStart, dur)
         super.onDestroy()

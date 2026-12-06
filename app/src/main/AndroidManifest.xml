@@ -19,7 +19,7 @@
         android:label="Call Simulator"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustPan">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -36,5 +36,14 @@
 
         <service android:name=".RingService" android:exported="false" />
         <receiver android:name=".CallReceiver" android:exported="false" />
+
+        <!-- Automation entry point for Tasker / MacroDroid / adb -->
+        <receiver android:name=".AutoReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="com.digitalboy69.callsim.INCOMING" />
+                <action android:name="com.digitalboy69.callsim.OUTGOING" />
+                <action android:name="com.digitalboy69.callsim.MISSED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
