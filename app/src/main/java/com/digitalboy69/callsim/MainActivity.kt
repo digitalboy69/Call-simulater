@@ -353,7 +353,7 @@ class MainActivity : Activity() {
     }
 
     private inner class RowH {
-        val left = ImageView(this@MainActivity).apply { layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { rightMargin = dp(17) } }
+        val typeIcon = ImageView(this@MainActivity).apply { layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { rightMargin = dp(17) } }
         val name = txt("", 19f, Color.WHITE).apply { gravity = Gravity.START; maxLines = 1 }
         val sub = txt("", 14f, 0xFF9A9A9A.toInt()).apply { gravity = Gravity.START; maxLines = 1; setPadding(0, dp(4), 0, 0) }
         val time = txt("", 15f, 0xFF9A9A9A.toInt()).apply { setPadding(dp(8), 0, dp(10), 0) }
@@ -361,7 +361,7 @@ class MainActivity : Activity() {
         var e: LogEntry? = null
         val root = LinearLayout(this@MainActivity).apply {
             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(20), dp(13), dp(18), dp(13))
-            addView(left)
+            addView(typeIcon)
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f); addView(name); addView(sub)
             })
@@ -378,9 +378,9 @@ class MainActivity : Activity() {
             sub.text = (if (named) x.num else x.geo.ifBlank { "Unknown location" }) + (if (x.dur > 0) "   ·   " + dur(x.dur) else "")
             time.text = timeLabel(x.date)
             when (x.type) {
-                CallLog.Calls.OUTGOING_TYPE -> { left.setImageResource(R.drawable.ic_call_made); left.setColorFilter(GRAY) }
-                CallLog.Calls.MISSED_TYPE -> { left.setImageResource(R.drawable.ic_call_missed); left.setColorFilter(RED) }
-                else -> left.setImageDrawable(null)
+                CallLog.Calls.OUTGOING_TYPE -> { typeIcon.setImageResource(R.drawable.ic_call_made); typeIcon.setColorFilter(GRAY) }
+                CallLog.Calls.MISSED_TYPE -> { typeIcon.setImageResource(R.drawable.ic_call_missed); typeIcon.setColorFilter(RED) }
+                else -> typeIcon.setImageDrawable(null)
             }
             root.setBackgroundColor(if (x.id in picked) 0x33CDB8F5 else 0)
         }

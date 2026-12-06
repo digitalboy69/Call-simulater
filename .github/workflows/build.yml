@@ -17,12 +17,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: 8.7
+          cache-disabled: true
       - name: Create signing keystore
         run: |
           mkdir -p ~/.android
           keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" || true
-      - name: Build release APK (R8 enabled)
-        run: gradle assembleRelease --no-daemon
+      - name: Build release APK
+        run: |
+          set -o pipefail
+          gradle assembleRelease --no-daemon --console=plain 2>&1 | tee build.log
+      - name: Show compile errors
+        if: failure()
+        run: |
+          grep -E "^e: |What went wrong|error:|Execution failed" -A2 build.log | head -40 | while IFS= read -r l; do echo "::error::$l"; done
       - name: Rename APK
         run: mv app/build/outputs/apk/release/app-release.apk CallSimulator.apk
       - name: Make tag
